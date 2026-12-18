@@ -1,0 +1,638 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedEmail() {
+      return isSignedIn()
+        && request.auth.token.email is string
+        && request.auth.token.email_verified == true
+        && request.auth.token.email.size() >= 3
+        && request.auth.token.email.size() <= 160;
+    }
+
+    function callerEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    function isBootstrapOwner() {
+      return isVerifiedEmail() && callerEmail() == 'venkateshgayakwad47@gmail.com';
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptStr(data, key, maxLen) {
+      return !(key in data) || data[key] == null || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptInt(data, key) {
+      return !(key in data) || data[key] == null || data[key] is int;
+    }
+
+    function isValidTs(val) {
+      return val is timestamp && val <= request.time;
+    }
+
+    function isValidMemberEmails(listVal) {
+      return listVal is list
+        && listVal.size() >= 1
+        && listVal.size() <= 3
+        && listVal[0] is string
+        && listVal[0].size() >= 3
+        && listVal[0].size() <= 160;
+    }
+
+    function isValidDeviceId(val) {
+      return val in ['D1', 'D2', 'D3'];
+    }
+
+    function isValidPriceList(val) {
+      return val in ['RETAIL', 'WHOLESALE', 'REGULAR', 'SPECIAL'];
+    }
+
+    function isValidUnit(val) {
+      return val in ['kg', 'g', 'pcs', 'set', 'box', 'litre'];
+    }
+
+    function isShopOwner(shopId) {
+      return exists(/databases/$(database)/documents/shops/$(shopId))
+        && callerEmail() in get(/databases/$(database)/documents/shops/$(shopId)).data.memberEmails;
+    }
+
+    function canGetShopDoc(shopId) {
+      return (resource == null && isShopOwner(shopId))
+        || (resource != null && callerEmail() in existing().memberEmails);
+    }
+
+    function isMemberRefreshOnly() {
+      return incoming().diff(existing()).affectedKeys().hasOnly(['memberEmails', 'updatedAt'])
+        && isValidMemberEmails(incoming().memberEmails)
+        && callerEmail() in incoming().memberEmails
+        && isValidTs(incoming().updatedAt);
+    }
+
+    function isValidShopConfig(data) {
+      return data.keys().hasAll([
+          'nameEn', 'nameKn', 'addressEn', 'phone1', 'gstin', 'gstMode',
+          'memberEmails', 'updatedByUid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'nameEn', 'nameKn', 'addressEn', 'addressKn', 'phone1', 'phone2',
+          'gstin', 'jurisdiction', 'gstMode', 'upiId', 'upiPayeeName', 'upiVerified',
+          'shopQrBase64', 'ownerQrBase64', 'memberEmails', 'ownerNames',
+          'updatedByUid', 'updatedByName', 'createdAt', 'updatedAt'
+        ])
+        && isValidStr(data.nameEn, 1, 160)
+        && isValidStr(data.nameKn, 0, 200)
+        && isValidStr(data.addressEn, 1, 300)
+        && isOptStr(data, 'addressKn', 300)
+        && isValidStr(data.phone1, 5, 25)
+        && isOptStr(data, 'phone2', 25)
+        && isValidStr(data.gstin, 0, 30)
+        && isOptStr(data, 'jurisdiction', 160)
+        && data.gstMode in ['COMPOSITION', 'REGULAR']
+        && isOptStr(data, 'upiId', 120)
+        && isOptStr(data, 'upiPayeeName', 120)
+        && (!('upiVerified' in data) || data.upiVerified is bool)
+        && isOptStr(data, 'shopQrBase64', 260000)
+        && isOptStr(data, 'ownerQrBase64', 260000)
+        && isValidMemberEmails(data.memberEmails)
+        && (!('ownerNames' in data) || (data.ownerNames is list && data.ownerNames.size() <= 3 && (data.ownerNames.size() == 0 || data.ownerNames[0] is string)))
+        && isValidStr(data.updatedByUid, 1, 128)
+        && isOptStr(data, 'updatedByName', 120);
+    }
+
+    function isValidCategory(data) {
+      return data.keys().hasAll(['name', 'sortOrder', 'active', 'memberEmails', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'nameKn', 'sortOrder', 'active', 'memberEmails', 'createdByUid', 'createdAt', 'updatedAt'])
+        && isValidStr(data.name, 1, 120)
+        && isOptStr(data, 'nameKn', 160)
+        && data.sortOrder is int
+        && data.active is bool
+        && isValidMemberEmails(data.memberEmails)
+        && isValidStr(data.createdByUid, 1, 128);
+    }
+
+    function isValidSubcategory(data) {
+      return data.keys().hasAll(['categoryId', 'name', 'sortOrder', 'active', 'memberEmails', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['categoryId', 'name', 'nameKn', 'sortOrder', 'active', 'memberEmails', 'createdByUid', 'createdAt', 'updatedAt'])
+        && isValidId(data.categoryId)
+        && isValidStr(data.name, 1, 120)
+        && isOptStr(data, 'nameKn', 160)
+        && data.sortOrder is int
+        && data.active is bool
+        && isValidMemberEmails(data.memberEmails)
+        && isValidStr(data.createdByUid, 1, 128);
+    }
+
+    function isValidProduct(data) {
+      return data.keys().hasAll(['categoryId', 'subcategoryId', 'name', 'active', 'memberEmails', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['categoryId', 'subcategoryId', 'name', 'nameKn', 'brand', 'active', 'memberEmails', 'createdByUid', 'createdAt', 'updatedAt'])
+        && isValidId(data.categoryId)
+        && isValidId(data.subcategoryId)
+        && isValidStr(data.name, 1, 160)
+        && isOptStr(data, 'nameKn', 200)
+        && isOptStr(data, 'brand', 100)
+        && data.active is bool
+        && isValidMemberEmails(data.memberEmails)
+        && isValidStr(data.createdByUid, 1, 128);
+    }
+
+    function isValidVariety(data) {
+      return data.keys().hasAll([
+          'productId', 'name', 'unit', 'retailPaise', 'wholesalePaise',
+          'regularPaise', 'specialPaise', 'taxInclusive', 'warrantyMonths',
+          'trackStock', 'lowStockMilli', 'active', 'memberEmails',
+          'createdByUid', 'updatedByUid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'productId', 'name', 'nameKn', 'unit', 'retailPaise', 'wholesalePaise',
+          'regularPaise', 'specialPaise', 'purchaseCostPaise', 'barcode', 'hsn',
+          'gstBps', 'taxInclusive', 'imageBase64', 'warrantyMonths',
+          'trackStock', 'lowStockMilli', 'active', 'memberEmails',
+          'createdByUid', 'updatedByUid', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.productId)
+        && isValidStr(data.name, 1, 160)
+        && isOptStr(data, 'nameKn', 200)
+        && isValidUnit(data.unit)
+        && data.retailPaise is int && data.retailPaise >= 0
+        && data.wholesalePaise is int && data.wholesalePaise >= 0
+        && data.regularPaise is int && data.regularPaise >= 0
+        && data.specialPaise is int && data.specialPaise >= 0
+        && (!('purchaseCostPaise' in data) || data.purchaseCostPaise == null || (data.purchaseCostPaise is int && data.purchaseCostPaise >= 0))
+        && isOptStr(data, 'barcode', 80)
+        && isOptStr(data, 'hsn', 20)
+        && (!('gstBps' in data) || data.gstBps == null || (data.gstBps is int && data.gstBps >= 0 && data.gstBps <= 10000))
+        && data.taxInclusive is bool
+        && isOptStr(data, 'imageBase64', 220000)
+        && data.warrantyMonths is int && data.warrantyMonths >= 0 && data.warrantyMonths <= 600
+        && data.trackStock is bool
+        && data.lowStockMilli is int && data.lowStockMilli >= 0
+        && data.active is bool
+        && isValidMemberEmails(data.memberEmails)
+        && isValidStr(data.createdByUid, 1, 128)
+        && isValidStr(data.updatedByUid, 1, 128);
+    }
+
+    function isValidCustomer(data) {
+      return data.keys().hasAll(['name', 'priceList', 'memberEmails', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'mobile', 'address', 'gstin', 'priceList', 'notes', 'memberEmails', 'createdByUid', 'createdAt', 'updatedAt'])
+        && isValidStr(data.name, 1, 160)
+        && isOptStr(data, 'mobile', 25)
+        && isOptStr(data, 'address', 300)
+        && isOptStr(data, 'gstin', 30)
+        && isValidPriceList(data.priceList)
+        && isOptStr(data, 'notes', 500)
+        && isValidMemberEmails(data.memberEmails)
+        && isValidStr(data.createdByUid, 1, 128);
+    }
+
+    function isValidInvoice(data) {
+      return data.keys().hasAll([
+          'invoiceNumber', 'deviceId', 'financialYear', 'seqNumber', 'billType',
+          'interState', 'taxInclusive', 'customerName', 'priceList',
+          'subtotalPaise', 'itemDiscountPaise', 'billDiscountPaise',
+          'billDiscountType', 'billDiscountValue', 'taxablePaise',
+          'cgstPaise', 'sgstPaise', 'igstPaise', 'roundOffPaise',
+          'grandTotalPaise', 'status', 'issuedAtMillis',
+          'createdByUid', 'createdByName', 'memberEmails', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'invoiceNumber', 'deviceId', 'financialYear', 'seqNumber', 'billType',
+          'interState', 'taxInclusive', 'customerId', 'customerName', 'customerMobile',
+          'buyerGstin', 'priceList', 'subtotalPaise', 'itemDiscountPaise',
+          'billDiscountPaise', 'billDiscountType', 'billDiscountValue', 'taxablePaise',
+          'cgstPaise', 'sgstPaise', 'igstPaise', 'roundOffPaise', 'grandTotalPaise',
+          'status', 'cancelReason', 'cancelledByUid', 'cancelledByName',
+          'cancelledAtMillis', 'notes', 'issuedAtMillis', 'createdByUid',
+          'createdByName', 'memberEmails', 'createdAt', 'updatedAt'
+        ])
+        && isValidStr(data.invoiceNumber, 3, 40)
+        && isValidDeviceId(data.deviceId)
+        && isValidStr(data.financialYear, 4, 12)
+        && data.seqNumber is int && data.seqNumber >= 1
+        && data.billType in ['NORMAL', 'GST_TAX', 'COMPOSITION_BOS']
+        && data.interState is bool
+        && data.taxInclusive is bool
+        && isOptStr(data, 'customerId', 128)
+        && isValidStr(data.customerName, 1, 160)
+        && isOptStr(data, 'customerMobile', 25)
+        && isOptStr(data, 'buyerGstin', 30)
+        && isValidPriceList(data.priceList)
+        && data.subtotalPaise is int && data.subtotalPaise >= 0
+        && data.itemDiscountPaise is int && data.itemDiscountPaise >= 0
+        && data.billDiscountPaise is int && data.billDiscountPaise >= 0
+        && data.billDiscountType in ['NONE', 'FLAT', 'PERCENT']
+        && data.billDiscountValue is int && data.billDiscountValue >= 0
+        && data.taxablePaise is int && data.taxablePaise >= 0
+        && data.cgstPaise is int && data.cgstPaise >= 0
+        && data.sgstPaise is int && data.sgstPaise >= 0
+        && data.igstPaise is int && data.igstPaise >= 0
+        && data.roundOffPaise is int
+        && data.grandTotalPaise is int && data.grandTotalPaise >= 0
+        && data.status in ['ACTIVE', 'CANCELLED']
+        && isOptStr(data, 'cancelReason', 300)
+        && isOptStr(data, 'cancelledByUid', 128)
+        && isOptStr(data, 'cancelledByName', 120)
+        && isOptInt(data, 'cancelledAtMillis')
+        && isOptStr(data, 'notes', 500)
+        && data.issuedAtMillis is int
+        && isValidStr(data.createdByUid, 1, 128)
+        && isValidStr(data.createdByName, 1, 120)
+        && isValidMemberEmails(data.memberEmails);
+    }
+
+    function isValidInvoiceItem(data) {
+      return data.keys().hasAll([
+          'invoiceId', 'productName', 'varietyName', 'unit', 'qtyMilli', 'ratePaise',
+          'discountType', 'discountValue', 'discountPaise', 'billDiscountSharePaise',
+          'taxInclusive', 'taxablePaise', 'cgstPaise', 'sgstPaise', 'igstPaise',
+          'lineTotalPaise', 'warrantyMonths', 'memberEmails', 'createdByUid',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'invoiceId', 'varietyId', 'productName', 'varietyName', 'categoryName',
+          'hsn', 'unit', 'qtyMilli', 'ratePaise', 'discountType', 'discountValue',
+          'discountPaise', 'billDiscountSharePaise', 'gstBps', 'taxInclusive',
+          'taxablePaise', 'cgstPaise', 'sgstPaise', 'igstPaise', 'lineTotalPaise',
+          'purchaseCostPaise', 'serialNumber', 'warrantyMonths', 'warrantyExpiryMillis',
+          'memberEmails', 'createdByUid', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.invoiceId)
+        && isOptStr(data, 'varietyId', 128)
+        && isValidStr(data.productName, 1, 200)
+        && isValidStr(data.varietyName, 0, 200)
+        && isOptStr(data, 'categoryName', 120)
+        && isOptStr(data, 'hsn', 20)
+        && isValidUnit(data.unit)
+        && data.qtyMilli is int && data.qtyMilli > 0
+        && data.ratePaise is int && data.ratePaise >= 0
+        && data.discountType in ['NONE', 'FLAT', 'PERCENT']
+        && data.discountValue is int && data.discountValue >= 0
+        && data.discountPaise is int && data.discountPaise >= 0
+        && data.billDiscountSharePaise is int && data.billDiscountSharePaise >= 0
+        && (!('gstBps' in data) || data.gstBps == null || (data.gstBps is int && data.gstBps >= 0 && data.gstBps <= 10000))
+        && data.taxInclusive is bool
+        && data.taxablePaise is int && data.taxablePaise >= 0
+        && data.cgstPaise is int && data.cgstPaise >= 0
+        && data.sgstPaise is int && data.sgstPaise >= 0
+        && data.igstPaise is int && data.igstPaise >= 0
+        && data.lineTotalPaise is int && data.lineTotalPaise >= 0
+        && (!('purchaseCostPaise' in data) || data.purchaseCostPaise == null || (data.purchaseCostPaise is int && data.purchaseCostPaise >= 0))
+        && isOptStr(data, 'serialNumber', 120)
+        && data.warrantyMonths is int && data.warrantyMonths >= 0 && data.warrantyMonths <= 600
+        && isOptInt(data, 'warrantyExpiryMillis')
+        && isValidMemberEmails(data.memberEmails)
+        && isValidStr(data.createdByUid, 1, 128);
+    }
+
+    function isValidPayment(data) {
+      return data.keys().hasAll([
+          'method', 'amountPaise', 'upiConfirmed', 'paidAtMillis', 'deviceId',
+          'recordedByUid', 'recordedByName', 'memberEmails', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'invoiceId', 'customerId', 'method', 'amountPaise', 'upiConfirmed',
+          'upiRef', 'upiQrSource', 'note', 'paidAtMillis', 'deviceId',
+          'recordedByUid', 'recordedByName', 'memberEmails', 'createdAt', 'updatedAt'
+        ])
+        && isOptStr(data, 'invoiceId', 128)
+        && isOptStr(data, 'customerId', 128)
+        && data.method in ['CASH', 'UPI', 'REVERSAL']
+        && data.amountPaise is int
+        && (
+          (data.method == 'CASH' && data.amountPaise > 0)
+          || (data.method == 'UPI' && data.amountPaise > 0 && data.upiConfirmed == true && ('upiRef' in data) && isValidStr(data.upiRef, 3, 80))
+          || (data.method == 'REVERSAL' && data.amountPaise < 0)
+        )
+        && data.upiConfirmed is bool
+        && isOptStr(data, 'upiRef', 80)
+        && isOptStr(data, 'upiQrSource', 30)
+        && isOptStr(data, 'note', 300)
+        && data.paidAtMillis is int
+        && isValidDeviceId(data.deviceId)
+        && isValidStr(data.recordedByUid, 1, 128)
+        && isValidStr(data.recordedByName, 1, 120)
+        && isValidMemberEmails(data.memberEmails);
+    }
+
+    function isValidStockMovement(data) {
+      return data.keys().hasAll([
+          'varietyId', 'movementType', 'deltaMilli', 'flaggedNegative', 'reviewed',
+          'deviceId', 'movedAtMillis', 'createdByUid', 'createdByName',
+          'memberEmails', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'varietyId', 'invoiceId', 'movementType', 'deltaMilli', 'reason',
+          'flaggedNegative', 'reviewed', 'reviewedByUid', 'reviewedByName',
+          'reviewedAtMillis', 'reviewNote', 'deviceId', 'movedAtMillis',
+          'createdByUid', 'createdByName', 'memberEmails', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.varietyId)
+        && isOptStr(data, 'invoiceId', 128)
+        && data.movementType in ['OPENING', 'PURCHASE', 'SALE', 'SALE_REVERSAL', 'CORRECTION']
+        && data.deltaMilli is int
+        && isOptStr(data, 'reason', 300)
+        && data.flaggedNegative is bool
+        && data.reviewed is bool
+        && isOptStr(data, 'reviewedByUid', 128)
+        && isOptStr(data, 'reviewedByName', 120)
+        && isOptInt(data, 'reviewedAtMillis')
+        && isOptStr(data, 'reviewNote', 300)
+        && isValidDeviceId(data.deviceId)
+        && data.movedAtMillis is int
+        && isValidStr(data.createdByUid, 1, 128)
+        && isValidStr(data.createdByName, 1, 120)
+        && isValidMemberEmails(data.memberEmails);
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll([
+          'action', 'entityType', 'entityId', 'entityLabel', 'deviceId',
+          'actorUid', 'actorName', 'actorEmail', 'occurredAtMillis',
+          'memberEmails', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'action', 'entityType', 'entityId', 'entityLabel', 'beforeSummary',
+          'afterSummary', 'reason', 'deviceId', 'actorUid', 'actorName',
+          'actorEmail', 'occurredAtMillis', 'memberEmails', 'createdAt', 'updatedAt'
+        ])
+        && data.action in ['PRICE_CHANGE', 'BILL_CANCEL', 'STOCK_CORRECTION', 'OWNER_UPDATE', 'SETTINGS_CHANGE', 'STOCK_REVIEW', 'BACKUP_RESTORE']
+        && isValidStr(data.entityType, 1, 60)
+        && isValidStr(data.entityId, 1, 128)
+        && isValidStr(data.entityLabel, 1, 200)
+        && isOptStr(data, 'beforeSummary', 400)
+        && isOptStr(data, 'afterSummary', 400)
+        && isOptStr(data, 'reason', 300)
+        && isValidDeviceId(data.deviceId)
+        && isValidStr(data.actorUid, 1, 128)
+        && isValidStr(data.actorName, 1, 120)
+        && isValidStr(data.actorEmail, 3, 160)
+        && data.occurredAtMillis is int
+        && isValidMemberEmails(data.memberEmails);
+    }
+
+    match /shops/{shopId} {
+      allow get: if isVerifiedEmail() && isValidId(shopId)
+        && ((resource == null && isBootstrapOwner())
+            || (resource != null && callerEmail() in existing().memberEmails));
+
+      allow list: if isVerifiedEmail() && callerEmail() in existing().memberEmails;
+
+      allow create: if isBootstrapOwner()
+        && isValidId(shopId)
+        && isValidShopConfig(incoming())
+        && callerEmail() in incoming().memberEmails
+        && incoming().updatedByUid == request.auth.uid
+        && isValidTs(incoming().createdAt)
+        && isValidTs(incoming().updatedAt);
+
+      allow update: if isVerifiedEmail()
+        && isValidId(shopId)
+        && isValidShopConfig(incoming())
+        && callerEmail() in existing().memberEmails
+        && callerEmail() in incoming().memberEmails
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedByUid == request.auth.uid
+        && isValidTs(incoming().updatedAt);
+
+      allow delete: if false;
+
+      match /categories/{catId} {
+        allow get: if isVerifiedEmail() && isValidId(shopId) && isValidId(catId) && canGetShopDoc(shopId);
+        allow list: if isVerifiedEmail() && callerEmail() in existing().memberEmails;
+        allow create: if isVerifiedEmail() && isValidId(shopId) && isValidId(catId)
+          && isValidCategory(incoming())
+          && callerEmail() in incoming().memberEmails
+          && incoming().createdByUid == request.auth.uid
+          && isValidTs(incoming().createdAt) && isValidTs(incoming().updatedAt)
+          && isShopOwner(shopId);
+        allow update: if isVerifiedEmail() && isValidId(shopId) && isValidId(catId)
+          && isValidCategory(incoming())
+          && callerEmail() in existing().memberEmails
+          && incoming().createdAt == existing().createdAt
+          && incoming().createdByUid == existing().createdByUid
+          && isValidTs(incoming().updatedAt)
+          && (isMemberRefreshOnly() || isShopOwner(shopId));
+        allow delete: if isVerifiedEmail() && isValidId(shopId) && isValidId(catId)
+          && callerEmail() in existing().memberEmails
+          && isShopOwner(shopId);
+      }
+
+      match /subcategories/{subId} {
+        allow get: if isVerifiedEmail() && isValidId(shopId) && isValidId(subId) && canGetShopDoc(shopId);
+        allow list: if isVerifiedEmail() && callerEmail() in existing().memberEmails;
+        allow create: if isVerifiedEmail() && isValidId(shopId) && isValidId(subId)
+          && isValidSubcategory(incoming())
+          && callerEmail() in incoming().memberEmails
+          && incoming().createdByUid == request.auth.uid
+          && isValidTs(incoming().createdAt) && isValidTs(incoming().updatedAt)
+          && isShopOwner(shopId);
+        allow update: if isVerifiedEmail() && isValidId(shopId) && isValidId(subId)
+          && isValidSubcategory(incoming())
+          && callerEmail() in existing().memberEmails
+          && incoming().createdAt == existing().createdAt
+          && incoming().createdByUid == existing().createdByUid
+          && isValidTs(incoming().updatedAt)
+          && (isMemberRefreshOnly() || isShopOwner(shopId));
+        allow delete: if isVerifiedEmail() && isValidId(shopId) && isValidId(subId)
+          && callerEmail() in existing().memberEmails
+          && isShopOwner(shopId);
+      }
+
+      match /products/{prodId} {
+        allow get: if isVerifiedEmail() && isValidId(shopId) && isValidId(prodId) && canGetShopDoc(shopId);
+        allow list: if isVerifiedEmail() && callerEmail() in existing().memberEmails;
+        allow create: if isVerifiedEmail() && isValidId(shopId) && isValidId(prodId)
+          && isValidProduct(incoming())
+          && callerEmail() in incoming().memberEmails
+          && incoming().createdByUid == request.auth.uid
+          && isValidTs(incoming().createdAt) && isValidTs(incoming().updatedAt)
+          && isShopOwner(shopId);
+        allow update: if isVerifiedEmail() && isValidId(shopId) && isValidId(prodId)
+          && isValidProduct(incoming())
+          && callerEmail() in existing().memberEmails
+          && incoming().createdAt == existing().createdAt
+          && incoming().createdByUid == existing().createdByUid
+          && isValidTs(incoming().updatedAt)
+          && (isMemberRefreshOnly() || isShopOwner(shopId));
+        allow delete: if isVerifiedEmail() && isValidId(shopId) && isValidId(prodId)
+          && callerEmail() in existing().memberEmails
+          && isShopOwner(shopId);
+      }
+
+      match /varieties/{varId} {
+        allow get: if isVerifiedEmail() && isValidId(shopId) && isValidId(varId) && canGetShopDoc(shopId);
+        allow list: if isVerifiedEmail() && callerEmail() in existing().memberEmails;
+        allow create: if isVerifiedEmail() && isValidId(shopId) && isValidId(varId)
+          && isValidVariety(incoming())
+          && callerEmail() in incoming().memberEmails
+          && incoming().createdByUid == request.auth.uid
+          && incoming().updatedByUid == request.auth.uid
+          && isValidTs(incoming().createdAt) && isValidTs(incoming().updatedAt)
+          && isShopOwner(shopId);
+        allow update: if isVerifiedEmail() && isValidId(shopId) && isValidId(varId)
+          && isValidVariety(incoming())
+          && callerEmail() in existing().memberEmails
+          && incoming().createdAt == existing().createdAt
+          && incoming().createdByUid == existing().createdByUid
+          && isValidTs(incoming().updatedAt)
+          && (isMemberRefreshOnly() || (incoming().updatedByUid == request.auth.uid && isShopOwner(shopId)));
+        allow delete: if isVerifiedEmail() && isValidId(shopId) && isValidId(varId)
+          && callerEmail() in existing().memberEmails
+          && isShopOwner(shopId);
+      }
+
+      match /customers/{custId} {
+        allow get: if isVerifiedEmail() && isValidId(shopId) && isValidId(custId) && canGetShopDoc(shopId);
+        allow list: if isVerifiedEmail() && callerEmail() in existing().memberEmails;
+        allow create: if isVerifiedEmail() && isValidId(shopId) && isValidId(custId)
+          && isValidCustomer(incoming())
+          && callerEmail() in incoming().memberEmails
+          && incoming().createdByUid == request.auth.uid
+          && isValidTs(incoming().createdAt) && isValidTs(incoming().updatedAt)
+          && isShopOwner(shopId);
+        allow update: if isVerifiedEmail() && isValidId(shopId) && isValidId(custId)
+          && isValidCustomer(incoming())
+          && callerEmail() in existing().memberEmails
+          && incoming().createdAt == existing().createdAt
+          && incoming().createdByUid == existing().createdByUid
+          && isValidTs(incoming().updatedAt)
+          && (isMemberRefreshOnly() || isShopOwner(shopId));
+        allow delete: if false;
+      }
+
+      match /invoices/{invId} {
+        allow get: if isVerifiedEmail() && isValidId(shopId) && isValidId(invId) && canGetShopDoc(shopId);
+        allow list: if isVerifiedEmail() && callerEmail() in existing().memberEmails;
+        allow create: if isVerifiedEmail() && isValidId(shopId) && isValidId(invId)
+          && isValidInvoice(incoming())
+          && incoming().status == 'ACTIVE'
+          && callerEmail() in incoming().memberEmails
+          && incoming().createdByUid == request.auth.uid
+          && isValidTs(incoming().createdAt) && isValidTs(incoming().updatedAt)
+          && isShopOwner(shopId);
+        allow update: if isVerifiedEmail() && isValidId(shopId) && isValidId(invId)
+          && callerEmail() in existing().memberEmails
+          && (
+            isMemberRefreshOnly()
+            || (
+              existing().status == 'ACTIVE'
+              && incoming().status == 'CANCELLED'
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'status', 'cancelReason', 'cancelledByUid', 'cancelledByName',
+                  'cancelledAtMillis', 'updatedAt'
+                ])
+              && ('cancelReason' in incoming()) && isValidStr(incoming().cancelReason, 2, 300)
+              && incoming().cancelledByUid == request.auth.uid
+              && ('cancelledByName' in incoming()) && isValidStr(incoming().cancelledByName, 1, 120)
+              && ('cancelledAtMillis' in incoming()) && incoming().cancelledAtMillis is int
+              && isValidTs(incoming().updatedAt)
+              && isShopOwner(shopId)
+            )
+          );
+        allow delete: if false;
+      }
+
+      match /invoice_items/{itemId} {
+        allow get: if isVerifiedEmail() && isValidId(shopId) && isValidId(itemId) && canGetShopDoc(shopId);
+        allow list: if isVerifiedEmail() && callerEmail() in existing().memberEmails;
+        allow create: if isVerifiedEmail() && isValidId(shopId) && isValidId(itemId)
+          && isValidInvoiceItem(incoming())
+          && callerEmail() in incoming().memberEmails
+          && incoming().createdByUid == request.auth.uid
+          && isValidTs(incoming().createdAt) && isValidTs(incoming().updatedAt)
+          && isShopOwner(shopId);
+        allow update: if isVerifiedEmail() && isValidId(shopId) && isValidId(itemId)
+          && callerEmail() in existing().memberEmails
+          && isMemberRefreshOnly();
+        allow delete: if false;
+      }
+
+      match /payments/{payId} {
+        allow get: if isVerifiedEmail() && isValidId(shopId) && isValidId(payId) && canGetShopDoc(shopId);
+        allow list: if isVerifiedEmail() && callerEmail() in existing().memberEmails;
+        allow create: if isVerifiedEmail() && isValidId(shopId) && isValidId(payId)
+          && isValidPayment(incoming())
+          && callerEmail() in incoming().memberEmails
+          && incoming().recordedByUid == request.auth.uid
+          && isValidTs(incoming().createdAt) && isValidTs(incoming().updatedAt)
+          && isShopOwner(shopId);
+        allow update: if isVerifiedEmail() && isValidId(shopId) && isValidId(payId)
+          && callerEmail() in existing().memberEmails
+          && isMemberRefreshOnly();
+        allow delete: if false;
+      }
+
+      match /stock_movements/{movId} {
+        allow get: if isVerifiedEmail() && isValidId(shopId) && isValidId(movId) && canGetShopDoc(shopId);
+        allow list: if isVerifiedEmail() && callerEmail() in existing().memberEmails;
+        allow create: if isVerifiedEmail() && isValidId(shopId) && isValidId(movId)
+          && isValidStockMovement(incoming())
+          && callerEmail() in incoming().memberEmails
+          && incoming().createdByUid == request.auth.uid
+          && isValidTs(incoming().createdAt) && isValidTs(incoming().updatedAt)
+          && isShopOwner(shopId);
+        allow update: if isVerifiedEmail() && isValidId(shopId) && isValidId(movId)
+          && callerEmail() in existing().memberEmails
+          && (
+            isMemberRefreshOnly()
+            || (
+              existing().movementType == 'SALE'
+              && existing().reviewed == false
+              && incoming().flaggedNegative == true
+              && incoming().reviewed == true
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'flaggedNegative', 'reviewed', 'reviewedByUid', 'reviewedByName',
+                  'reviewedAtMillis', 'reviewNote', 'updatedAt'
+                ])
+              && incoming().reviewedByUid == request.auth.uid
+              && ('reviewedByName' in incoming()) && isValidStr(incoming().reviewedByName, 1, 120)
+              && ('reviewedAtMillis' in incoming()) && incoming().reviewedAtMillis is int
+              && isOptStr(incoming(), 'reviewNote', 300)
+              && isValidTs(incoming().updatedAt)
+              && isShopOwner(shopId)
+            )
+          );
+        allow delete: if false;
+      }
+
+      match /audit_logs/{logId} {
+        allow get: if isVerifiedEmail() && isValidId(shopId) && isValidId(logId) && canGetShopDoc(shopId);
+        allow list: if isVerifiedEmail() && callerEmail() in existing().memberEmails;
+        allow create: if isVerifiedEmail() && isValidId(shopId) && isValidId(logId)
+          && isValidAuditLog(incoming())
+          && callerEmail() in incoming().memberEmails
+          && incoming().actorUid == request.auth.uid
+          && isValidTs(incoming().createdAt) && isValidTs(incoming().updatedAt)
+          && isShopOwner(shopId);
+        allow update: if isVerifiedEmail() && isValidId(shopId) && isValidId(logId)
+          && callerEmail() in existing().memberEmails
+          && isMemberRefreshOnly();
+        allow delete: if false;
+      }
+    }
+  }
+}

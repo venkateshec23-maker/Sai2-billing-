@@ -1,0 +1,6 @@
+{
+  "name": "Shree Sai Steels",
+  "description": "Offline-first 3-owner billing, weight calculator, GST/Composition invoicing, Udari ledger, and stock management app for Shree Sai Steels and Gifts, Sirsi.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
